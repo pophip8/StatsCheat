@@ -1,0 +1,19 @@
+# Copies locales et fichiers extraits d’Original War
+local-archive/
+quarantine/
+*.owp
+*.OWP
+**/Missions/
+**/code.bin
+**/crc.bin
+UserProfiles/
+
+# Fichiers générés et réglages locaux
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.log
+.env
+.env.*

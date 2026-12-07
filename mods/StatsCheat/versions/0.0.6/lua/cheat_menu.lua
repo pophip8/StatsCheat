@@ -1,0 +1,391 @@
+local menu = {
+    rows = {}, editors = {}, people = {}, incoming = {},
+    page = 1, pageSize = 8, sequence = 0,
+    stats = {
+        {'Soldat', 0, 10}, {'Ingenieur', 0, 10},
+        {'Mecanicien', 0, 10}, {'Scientifique', 0, 10},
+        {'Sante', 1, 1000}, {'Endurance', 1, 20},
+        {'Dexterite', 1, 20}
+    }
+}
+OWCheatMenu = menu
+
+local factionTextures = {[1] = 'am.png', [2] = 'ar.png', [3] = 'ru.png'}
+local defaultX, defaultY, defaultWidth, defaultHeight = 12, 72, 482, 320
+local titleOffset, rowTop, rowHeight, footerHeight = 32, 38, 28, 54
+
+local function button(parent, x, y, width, text, callback)
+    return getButtonEX_Gradient(parent, anchorLT, XYWH(x, y, width, 24),
+        SKINTYPE_NONE, callback, GradButton_Grey_Dark, {text = text})
+end
+
+local function label(parent, x, y, width, text)
+    return getLabelEX(parent, anchorLT, XYWH(x, y, width, 24),
+        Tahoma_13, text, {font_colour = RGB(235, 239, 230)})
+end
+
+local function available()
+    return game and getVisible(game) and not getvalue(OWV_MULTIPLAYER)
+end
+
+local function dragHandle(widget, action)
+    set_Callback(widget.ID, CALLBACK_MOUSEDOWN,
+        widget.callback_mousedown .. 'OWCheatMenu.startDrag(' .. action .. ',%b,%x,%y)')
+    set_Callback(widget.ID, CALLBACK_MOUSEMOVEANY,
+        'OWCheatMenu.moveDrag(' .. action .. ',%x,%y)')
+    set_Callback(widget.ID, CALLBACK_MOUSEUPANY,
+        widget.callback_mouseupany .. 'OWCheatMenu.endDrag(' .. action .. ',%b,%x,%y)')
+end
+
+local function makeRow(index)
+    local row = button(menu.panel, 12, rowTop + (index - 1) * rowHeight, 211, '',
+        'OWCheatMenu.selectRow(' .. index .. ')')
+    row.nameLabel = getLabelEX(row, anchorLT, XYWH(8, 0, 139, 24), Tahoma_13, '',
+        {nomouseevent = true, text_valign = ALIGN_MIDDLE, scissor = true})
+    row.campLabel = getLabelEX(row, anchorLT, XYWH(149, 0, 34, 24), Tahoma_13, '',
+        {nomouseevent = true, text_halign = ALIGN_MIDDLE, text_valign = ALIGN_MIDDLE})
+    row.factionIcon = getElementEX(row, anchorLT, XYWH(185, 2, 20, 20), false,
+        {nomouseevent = true, colour1 = WHITE()})
+    menu.rows[index] = row
+    return row
+end
+
+function menu.build()
+    menu.x, menu.y, menu.width, menu.height = defaultX, defaultY, defaultWidth, defaultHeight
+    menu.toggleButton = button(game, defaultX, defaultY, 114, 'StatsCheat', '')
+    dragHandle(menu.toggleButton, 1)
+    menu.positionReset = button(game, defaultX + 121, defaultY, 108, 'Position initiale', 'OWCheatMenu.resetPosition()')
+    menu.panel = getElementEX(game, anchorLT, XYWH(defaultX, defaultY + titleOffset, defaultWidth, defaultHeight), false, {
+        colour1 = RGBA(22, 33, 31, 246), bevel = true,
+        bevel_colour1 = RGB(95, 119, 106), bevel_colour2 = RGB(20, 38, 35)
+    })
+    local panel = menu.panel
+    label(panel, 12, 8, 205, 'Personnages vivants')
+    menu.title = label(panel, 238, 8, 191, 'Choisir un personnage')
+    menu.closeButton = button(panel, 443, 8, 28, 'X', 'OWCheatMenu.close()')
+    for i = 1, menu.pageSize do
+        makeRow(i)
+    end
+    menu.previousPage = button(panel, 12, 268, 29, '<', 'OWCheatMenu.turnPage(-1)')
+    menu.pageLabel = label(panel, 48, 268, 57, '')
+    menu.nextPage = button(panel, 105, 268, 29, '>', 'OWCheatMenu.turnPage(1)')
+    menu.refreshButton = button(panel, 140, 268, 83, 'Actualiser', 'OWCheatMenu.refresh()')
+    for i, stat in ipairs(menu.stats) do
+        local y = 38 + (i - 1) * 32
+        menu.editors[i] = {
+            caption = label(panel, 238, y, 109, stat[1]),
+            entry = getEditEX(panel, anchorLT, XYWH(347, y, 45, 24),
+                Tahoma_13, '', '', COLOURS_DIALOG_EDIT, {}),
+            apply = button(panel, 399, y, 72, 'Appliquer', 'OWCheatMenu.save(' .. i .. ')')
+        }
+    end
+    menu.status = label(panel, 12, 295, 355, '')
+    set_Property(menu.status.ID, PROP_SCISSOR, true)
+    menu.sizeReset = button(panel, 353, 268, 92, 'Taille initiale', 'OWCheatMenu.resetSize()')
+    menu.sizeGrip = button(panel, 451, 292, 24, '//', '')
+    dragHandle(menu.sizeGrip, 2)
+end
+
+local function message(text)
+    setText(menu.status, text)
+end
+
+local function renderStats()
+    local person = menu.selected
+    setText(menu.title, person and person.name or 'Choisir un personnage')
+    for i, edit in ipairs(menu.editors) do
+        setText(edit.entry, person and tostring(person.stats[i]) or '')
+        setEnabled(edit.entry, person ~= nil)
+        setEnabled(edit.apply, person ~= nil and menu.saving == nil and not menu.waiting)
+    end
+end
+
+local function renderRows()
+    local pages = math.max(1, math.ceil(#menu.people / menu.pageSize))
+    menu.page = math.max(1, math.min(menu.page, pages))
+    setText(menu.pageLabel, menu.page .. ' / ' .. pages)
+    local start = (menu.page - 1) * menu.pageSize
+    for row, widget in ipairs(menu.rows) do
+        local person = row <= menu.pageSize and menu.people[start + row]
+        setVisible(widget, not not person)
+        if person then
+            local prefix = person == menu.selected and '> ' or ''
+            setText(widget.nameLabel, prefix .. person.name)
+            setText(widget.campLabel, '[' .. person.side .. ']')
+            local texture = factionTextures[person.nation]
+            if texture then setTexture(widget.factionIcon, texture) end
+            setVisible(widget.factionIcon, texture ~= nil)
+        end
+    end
+end
+
+local function viewport()
+    return getWidth({ID = 0}), getHeight({ID = 0})
+end
+
+local function placeWindow(x, y)
+    local width, height = viewport()
+    menu.x = math.max(0, math.min(x, width - menu.width))
+    menu.y = math.max(0, math.min(y, height - menu.height - titleOffset))
+    setXY(menu.toggleButton, menu.x, menu.y)
+    setXY(menu.positionReset, menu.x + 121, menu.y)
+    setXY(menu.panel, menu.x, menu.y + titleOffset)
+end
+
+local function resizeWindow(width, height)
+    local screenWidth, screenHeight = viewport()
+    width = math.floor(math.max(defaultWidth, math.min(width, screenWidth)))
+    height = math.floor(math.max(defaultHeight, math.min(height, screenHeight - titleOffset)))
+    if menu.width == width and menu.height == height and menu.laidOut then return end
+    menu.width, menu.height, menu.laidOut = width, height, true
+    setWHV(menu.panel, width, height)
+    placeWindow(menu.x, menu.y)
+
+    local first = (menu.page - 1) * menu.pageSize
+    menu.pageSize = math.floor((height - rowTop - footerHeight) / rowHeight)
+    menu.page = math.floor(first / menu.pageSize) + 1
+    local shift = width - defaultWidth
+    for i = 1, math.max(#menu.rows, menu.pageSize) do
+        local row = menu.rows[i] or makeRow(i)
+        setWidth(row, 211 + shift)
+        setWidth(row.nameLabel, 139 + shift)
+        setXY(row.campLabel, 149 + shift, 0)
+        setXY(row.factionIcon, 185 + shift, 2)
+    end
+    setXY(menu.title, 238 + shift, 8)
+    setXY(menu.closeButton, 443 + shift, 8)
+    for i, edit in ipairs(menu.editors) do
+        local y = rowTop + (i - 1) * 32
+        setXY(edit.caption, 238 + shift, y)
+        setXY(edit.entry, 347 + shift, y)
+        setXY(edit.apply, 399 + shift, y)
+    end
+    local navY = height - 52
+    setXY(menu.previousPage, 12, navY)
+    setXY(menu.pageLabel, 48, navY)
+    setXY(menu.nextPage, 105, navY)
+    setXY(menu.refreshButton, 140, navY)
+    setXYWHV(menu.status, 12, height - 25, width - 150, 24)
+    setXY(menu.sizeReset, width - 129, height - 28)
+    setXY(menu.sizeGrip, width - 31, height - 28)
+    renderRows()
+end
+
+function menu.resetPosition()
+    placeWindow(defaultX, defaultY)
+end
+
+function menu.resetSize()
+    resizeWindow(defaultWidth, defaultHeight)
+end
+
+local function dragWidget(action)
+    return action == 1 and menu.toggleButton or menu.sizeGrip
+end
+
+function menu.startDrag(action, buttonID, x, y)
+    if buttonID ~= 0 or menu.drag then return end
+    local widget = dragWidget(action)
+    menu.drag = {
+        action = action, mouseX = getAbsX(widget) + x, mouseY = getAbsY(widget) + y,
+        x = menu.x, y = menu.y, width = menu.width, height = menu.height
+    }
+end
+
+function menu.moveDrag(action, x, y)
+    local drag = menu.drag
+    if not drag or drag.action ~= action then return end
+    local widget = dragWidget(action)
+    local dx, dy = getAbsX(widget) + x - drag.mouseX, getAbsY(widget) + y - drag.mouseY
+    if not drag.moved and math.max(math.abs(dx), math.abs(dy)) < 5 then return end
+    drag.moved = true
+    if drag.action == 1 then
+        placeWindow(drag.x + dx, drag.y + dy)
+    else
+        local width, height = viewport()
+        resizeWindow(math.min(drag.width + dx, width - drag.x),
+            math.min(drag.height + dy, height - drag.y - titleOffset))
+    end
+end
+
+function menu.endDrag(action, buttonID, x, y)
+    local drag = menu.drag
+    if buttonID ~= 0 or not drag or drag.action ~= action then return end
+    menu.moveDrag(action, x, y)
+    menu.drag = nil
+    if action == 1 and not drag.moved then
+        local handle = menu.toggleButton
+        if x >= 0 and x < getWidth(handle) and y >= 0 and y < getHeight(handle) then
+            menu.toggle()
+        end
+    end
+end
+
+function menu.selectRow(row)
+    local person = menu.people[(menu.page - 1) * menu.pageSize + row]
+    if not person or menu.waiting or menu.saving then return end
+    menu.selected = person
+    message('Modifier une valeur puis cliquer sur Appliquer.')
+    renderRows()
+    renderStats()
+end
+
+function menu.turnPage(step)
+    menu.page = menu.page + step
+    renderRows()
+end
+
+local function sortRoster(playerSide)
+    table.sort(menu.people, function(a, b)
+        local aOwned = playerSide and playerSide > 0 and a.side == playerSide
+        local bOwned = playerSide and playerSide > 0 and b.side == playerSide
+        if aOwned ~= bOwned then return aOwned end
+        return a.id < b.id
+    end)
+end
+
+function menu.refresh()
+    if not available() or menu.waiting or menu.saving then return end
+    menu.sequence = menu.sequence + 1
+    menu.waiting = 0
+    menu.incoming = {}
+    message('Lecture des personnages...')
+    renderStats()
+    OW_CUSTOM_COMMAND(47110, menu.sequence, 0, 0, 0)
+end
+
+function menu.receive(sequence, id, side, ...)
+    if not menu.waiting or menu.sequence ~= sequence then return end
+    local unit = OW_GET_UNIT_INFO(id)
+    local info = type(unit) == 'table' and unit.INFO
+    local name = type(info) == 'table' and info[1]
+    if type(name) == 'string' then
+        name = name:match('^%s*(.-)%s*$')
+    end
+    if type(name) ~= 'string' or name == '' then
+        name = 'Personnage ' .. id
+    end
+    menu.incoming[#menu.incoming + 1] = {
+        id = id, name = name, side = side,
+        nation = type(unit) == 'table' and unit.NATION or nil, stats = {...}
+    }
+end
+
+function menu.complete(sequence)
+    if not menu.waiting or menu.sequence ~= sequence then return end
+    local oldID = menu.selected and menu.selected.id
+    menu.waiting = nil
+    menu.people = menu.incoming
+    menu.selected = nil
+    for _, person in ipairs(menu.people) do
+        if oldID == person.id then menu.selected = person end
+    end
+    menu.playerSide = tonumber(getvalue(OWV_MYSIDE))
+    sortRoster(menu.playerSide)
+    renderRows()
+    renderStats()
+    message(#menu.people == 0 and 'Aucun personnage vivant.' or
+        (#menu.people .. ' personnage(s)  |  [n] = camp'))
+end
+
+function menu.save(index)
+    if not available() or menu.waiting or menu.saving or not menu.selected then return end
+    local stat = menu.stats[index]
+    local value = tonumber(getText(menu.editors[index].entry))
+    if not value or value ~= math.floor(value) or value < stat[2] or value > stat[3] then
+        message(stat[1] .. ' : entrer un entier de ' .. stat[2] .. ' a ' .. stat[3] .. '.')
+        return
+    end
+    menu.sequence = menu.sequence + 1
+    menu.saving = {id = menu.selected.id, index = index, time = 0}
+    for _, edit in ipairs(menu.editors) do setEnabled(edit.apply, false) end
+    message('Application...')
+    OW_CUSTOM_COMMAND(47111, menu.sequence, menu.selected.id, index, value)
+end
+
+function menu.saved(sequence, result)
+    local pending = menu.saving
+    if not pending or menu.sequence ~= sequence then return end
+    menu.saving = nil
+    if result < 0 then
+        menu.selected = nil
+        renderStats()
+        menu.refresh()
+        return
+    end
+    if menu.selected and menu.selected.id == pending.id then
+        menu.selected.stats[pending.index] = result
+    end
+    renderStats()
+    message('Valeur appliquee : ' .. result)
+end
+
+function menu.close()
+    setVisible(menu.panel, false)
+    clearFocus()
+end
+
+function menu.toggle()
+    if not available() then return end
+    if getVisible(menu.panel) then
+        menu.close()
+    else
+        menu.page = 1
+        menu.playerSide = tonumber(getvalue(OWV_MYSIDE))
+        sortRoster(menu.playerSide)
+        setVisible(menu.panel, true)
+        bringToFront(menu.panel)
+        renderRows()
+        renderStats()
+        menu.refresh()
+    end
+end
+
+function menu.tick(frameTime)
+    local active = available()
+    if active and not menu.panel then
+        menu.build()
+        resizeWindow(defaultWidth, defaultHeight)
+    end
+    if not menu.panel then return end
+    if active ~= menu.active then
+        menu.active = active
+        setVisible(menu.toggleButton, not not active)
+        setVisible(menu.positionReset, not not active)
+        if not active then
+            setVisible(menu.panel, false)
+            menu.people, menu.incoming = {}, {}
+            menu.selected, menu.waiting, menu.saving = nil, nil, nil
+            menu.page, menu.playerSide = 1, nil
+            menu.drag = nil
+        end
+    end
+    if active and getVisible(menu.panel) then
+        local side = tonumber(getvalue(OWV_MYSIDE))
+        if side ~= menu.playerSide then
+            menu.playerSide = side
+            menu.page = 1
+            sortRoster(side)
+            renderRows()
+        end
+    end
+    if menu.waiting then
+        menu.waiting = menu.waiting + frameTime
+        if menu.waiting > 4 then
+            menu.waiting = nil
+            menu.people, menu.selected = {}, nil
+            renderRows()
+            renderStats()
+            message('Module SAIL indisponible. Verifier que la mission utilise le mod.')
+        end
+    elseif menu.saving then
+        menu.saving.time = menu.saving.time + frameTime
+        if menu.saving.time > 4 then
+            menu.saving = nil
+            renderStats()
+            message('Aucune confirmation du jeu. Actualiser avant de reessayer.')
+        end
+    end
+end
+
+regTickCallback('OWCheatMenu.tick(%frametime)')
